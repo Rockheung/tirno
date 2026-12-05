@@ -4,168 +4,283 @@
 ![node](https://img.shields.io/badge/node-%3E%3D22-brightgreen)
 ![license](https://img.shields.io/badge/license-ISC-lightgrey)
 
-**여러 Chrome 을 세션으로 굴리는 CLI.** raw CDP 위에 얹혀 있고, 안에 LLM 이 없다 —
-보고, 적고, 다시 꺼내 준다. 무엇을 할지는 부르는 쪽이 정한다.
+**A CLI that runs many browsers as named sessions.** Chrome is driven over raw CDP; Firefox and
+Safari over WebDriver BiDi. There is no LLM inside: tirno looks, writes down what it saw, and hands
+it back later. What to do next is up to the caller.
 
-에이전트가 사이트를 돌아다니며 알아낸 것을 적어두고, 다음 시도에 다시 꺼내 쓰자는 게 목표다.
-어디까지 왔는지는 [아직 구현이 아닌 것](#아직-구현이-아닌-것-drift)에 적어뒀다.
+The goal is to let an agent journal what it learns while working through a site and reuse it on the
+next attempt. How far the code has got is written down in
+[Not implemented yet](#not-implemented-yet-drift).
 
 ```bash
-# 받아서 바로 — Node 없이 돈다 (macOS arm64; 다른 타깃은 릴리즈 페이지에)
+# Download and run. No Node needed (macOS arm64 shown; other targets are on the releases page)
 mkdir -p ~/.local/bin && curl -fsSL https://github.com/Rockheung/tirno/releases/latest/download/tirno-bun-darwin-arm64 -o ~/.local/bin/tirno
-chmod +x ~/.local/bin/tirno       # PATH 에 없으면: export PATH="$HOME/.local/bin:$PATH"
+chmod +x ~/.local/bin/tirno       # not on PATH? export PATH="$HOME/.local/bin:$PATH"
 
-tirno new demo https://example.com --headless   # 세션 하나 — 0.6초
-tirno snapshot                                  # a11y 트리를 @ref 로
-tirno click @7                                  # 셀렉터를 몰라도 누른다
+tirno setup                                     # make sure a Chrome is available (see below)
+tirno new demo https://example.com --headless   # one session
+tirno snapshot                                  # the a11y tree, numbered as @refs
+tirno click @7                                  # act without knowing a selector
 tirno kill demo --clean
 ```
 
-**필요한 것**: Chrome 하나뿐이다. 기본은 Chrome for Testing 이고, `tirno setup` 이 `~/.tirno/chrome/` 에
-받아온다(sudo 불필요). 받아 두지 않았으면 agent-browser 가 받아 둔 빌드, 그다음 설치된 Google Chrome 순으로 쓴다. 어디를 보는지·무엇을 고르는지는 `tirno setup --check` 가 그대로 보여준다.
-이미 있는 것을 쓰려면 `tirno chrome set <path>` (또는 `$TIRNO_CHROME`).
-**linux-arm64 에는 Google Chrome 이 아예 없다** — 구글이 amd64 만 배포한다. 그 플랫폼에서는
-Playwright 가 빌드한 chromium 을 받아온다.
-바이너리에 런타임이 들어 있어 Node 를 안 깔아도 된다.
+**Requirements**: one browser. Chrome is the default engine; Firefox and Safari are opt-in per
+session with `--browser` (see [Browser engines](#browser-engines)). The binary bundles its own
+runtime, so Node does not need to be installed.
 
-**sudo 를 쓰는 자리가 없다** — 도구도 `~/.local/bin`, 브라우저도 `~/.tirno/chrome/` 이다.
-시스템 경로에 넣고 싶으면 `sudo mv ~/.local/bin/tirno /usr/local/bin/` 로 옮기면 되지만,
-그것은 선택이지 전제가 아니다.
+**Nothing needs sudo.** The tool lives in `~/.local/bin` and a downloaded browser in
+`~/.tirno/chrome/`. Moving the binary into a system path (`sudo mv ~/.local/bin/tirno /usr/local/bin/`)
+is an option, not a prerequisite.
 
-바이너리는 넷이다 — `darwin-arm64` · `darwin-x64` · `linux-x64` · `linux-arm64`.
-**Windows 는 대상이 아니다**: 소유권 판정이 `lsof` 와 `ps` 를 읽는다.
-릴리즈의 `SHA256SUMS` 로 검증할 수 있다.
+There are four release binaries: `tirno-bun-darwin-arm64`, `tirno-bun-darwin-x64`,
+`tirno-bun-linux-x64`, `tirno-bun-linux-arm64`. Each release also carries a `SHA256SUMS` file to
+verify them against. `tirno update` replaces the running binary with the latest release.
+**Windows is not a target**: the ownership check reads `lsof` and `ps` (on Linux it reads `/proc`
+directly).
 
 <details>
-<summary>소스에서 (고칠 사람)</summary>
+<summary>From source (for contributors)</summary>
 
 ```bash
 git clone https://github.com/Rockheung/tirno.git && cd tirno
 npm install && npm run build && npm link
 ```
 
-Node 22+ 가 필요하다. npm 레지스트리에는 올라가 있지 않다.
+Requires Node 22+. tirno is not published to the npm registry.
 </details>
 
----
+## Browser engines
 
-**Firefox** — `tirno new x --browser firefox` 는 geckodriver 없이 Marionette 와 WebDriver BiDi 를 직접 말한다.
-지금은 `nav` · `eval` · `screenshot` · `snapshot` · `click` · `fill` · `type` · `press` · `wait-for` · `pages` · `new-tab` · `select` · `close-tab` · `ls` · `restart` · `kill` 이 되고, 다른 명령은 `capability_unsupported` 로 거절한다.
-`snapshot` 의 역할과 이름은 페이지 안에서 HTML 암묵 역할과 ARIA 속성으로 계산한다 — 브라우저의 접근성 트리가 아니라 Chrome 과 다르게 나올 수 있다. `snapshot` 의 옵션, `fill --batch`, `wait-for --network-idle` 은 아직 Chrome 전용이다. `--port` · `--extensions` · 정책도 아직 쓸 수 없다.
+The engine is chosen when the session is created, with `tirno new <name> --browser chrome|firefox|safari`
+(default `chrome`). It is stored in the session metadata, so every later command and `restart` follow
+it; `tirno ls` shows it in the `ENGINE` column. A command an engine cannot run yet fails with
+`code: capability_unsupported`, and the JSON error's `data.engine` says which engine refused.
 
-**Safari** — `tirno new x <url> --browser safari` 는 Safari Technology Preview 의 safaridriver 를 띄우고 그 WebDriver BiDi 를 직접 말한다. 사용자가 쓰는 Safari 와 따로 떠서, Safari 가 열려 있어도 된다. 되는 명령은 Firefox 와 같다. safaridriver 는 세션을 하나만 열고, headless 모드와 `--` 뒤의 브라우저 플래그가 없다. 입력은 classic WebDriver 로 보낸다 — STP 의 BiDi 는 포인터 입력을 받지 않고, 키 입력은 OS 입력기를 타서 한글 입력 소스에서 `a` 가 `ㅁ` 이 된다. Web Inspector 프로토콜은 Apple 비공개 권한이 있는 프로그램만 붙을 수 있어 쓰지 않는다. STP 가 없으면 `--executable-path /usr/bin/safaridriver`(Safari 를 닫아야 한다) 또는 `$TIRNO_SAFARI`.
+| | Chrome / Chromium | Firefox | Safari |
+|---|---|---|---|
+| Protocol | CDP | Marionette + WebDriver BiDi (no geckodriver) | safaridriver's WebDriver BiDi, plus classic WebDriver for input |
+| Platforms | macOS, Linux | macOS, Linux | macOS, Safari Technology Preview by default |
+| Commands | all | `nav` `eval` `screenshot` `snapshot` `click` `fill` `type` `press` `wait-for` `pages` `new-tab` `select` `close-tab` `ls` `restart` `kill` | same as Firefox |
+| `--headless` | yes | yes | no, the automation window is always shown |
+| Flags after `--` | passed to Chrome | passed to Firefox | refused |
+| `--port`, `--extensions`, policies | yes | not yet | not yet |
+| Sessions at once | many | many | one (a safaridriver limit) |
+| Binary lookup | see below | `--executable-path`, `$TIRNO_FIREFOX`, then `/Applications/Firefox.app`, `/usr/bin/firefox`, `/snap/bin/firefox` | `--executable-path`, `$TIRNO_SAFARI`, then the Safari Technology Preview `safaridriver` |
+| Downloaded by `tirno setup` | yes | no, install it yourself | no, install it yourself |
 
-## 왜 다른가
+### Chrome (default)
+
+`tirno new <name>` launches Chrome or Chromium. The binary is resolved in this order; the first
+match wins:
+
+1. `--executable-path <path>` on `new` / `restart`
+2. `$TIRNO_CHROME`, then `$CHROME_PATH`, then `$PUPPETEER_EXECUTABLE_PATH`
+3. the path saved in `~/.tirno/config.json` by `tirno chrome set <path>` (or by `tirno setup`)
+4. a search list. On macOS: Chrome for Testing downloaded by tirno (`~/.tirno/chrome/`), the
+   Chrome for Testing build agent-browser keeps in `~/.agent-browser/browsers/`, Google Chrome,
+   Chromium, `~/Applications/Google Chrome.app`, Playwright's Chromium cache and Puppeteer's cache.
+   On Linux: tirno's download, `google-chrome`, `google-chrome-stable`, `chromium`,
+   `chromium-browser`, `/snap/bin/chromium`, `/usr/lib/chromium/chromium`, then the Playwright and
+   Puppeteer caches.
+
+A path you named explicitly (flag, env var or config) that does not exist is an error, not a reason
+to fall through to the next candidate.
+
+- `tirno setup` reports the resolved browser and does nothing if it is already a test build or one
+  you pointed at. Otherwise (nothing found, or the search list only found a non-test build such as
+  your everyday Google Chrome or a distro Chromium) it
+  downloads one into `~/.tirno/chrome/`, checks that it runs, and saves it as the configured
+  Chrome. It asks before downloading (~200 MB); outside a terminal pass `--yes`. `--force` downloads
+  even when a browser is already resolved.
+- `tirno setup --check` only diagnoses: every candidate in search order, its status, what tirno has
+  downloaded, and on Linux whether the kernel blocks Chromium's sandbox (with an AppArmor snippet or
+  the `-- --no-sandbox` workaround).
+- `tirno chrome` (alias of `tirno chrome show`) shows the same resolution without launching
+  anything; `tirno chrome set <path>` remembers a binary; `tirno chrome rm` forgets it.
+- What `setup` downloads depends on the platform. macOS arm64/x64 and Linux x64 get the Stable
+  channel of **Chrome for Testing**. **Linux arm64 has no Google Chrome at all** (Google only ships
+  amd64, and Chrome for Testing has no linux-arm64 build), so there `setup` downloads the Chromium
+  build Playwright publishes for linux-arm64. Other platforms get no download; install a browser and
+  use `tirno chrome set`.
+
+Chrome sessions open at a fixed 1920x1080 viewport. A browser tirno did not launch (an
+adb-forwarded Android Chrome, an ssh tunnel, a container) can be registered with
+`tirno connect <name> <endpoint>`; reads and actions work, while `kill` and `restart` only drop the
+entry and never touch the browser.
+
+### Firefox
+
+`tirno new x --browser firefox` speaks Marionette and WebDriver BiDi directly, without geckodriver.
+It launches Firefox with its own profile, a 1920x1080 window, and `--headless` if asked; flags after
+`--` go to Firefox. Point it at a binary with `--executable-path` or `$TIRNO_FIREFOX`.
+
+Limits:
+
+- Only the commands in the table above run. `snapshot` options, `fill --batch`,
+  `wait-for --network-idle`, `restart --keep-cookies` and webp screenshots are Chrome-only for now.
+- `snapshot` computes roles and names inside the page from HTML implicit roles and ARIA attributes.
+  It is not the browser's own accessibility tree, so results can differ from Chrome's. The `@ref`
+  registry lives in a page global (`Symbol.for('tirno.refs')`), so page scripts can see it, and it
+  is gone after a navigation.
+- `--port`, `--extensions` and the policies (`--allow`, `--read-only`, `--confirm`) are not
+  supported yet.
+
+### Safari
+
+`tirno new x <url> --browser safari` starts the `safaridriver` of Safari Technology Preview and
+speaks its WebDriver BiDi directly. It runs separately from the Safari you use, so Safari can stay
+open. If STP is not installed, use `--executable-path /usr/bin/safaridriver` (Safari itself must
+then be closed) or `$TIRNO_SAFARI`.
+
+Limits:
+
+- The same command set and the same in-page role computation as Firefox.
+- safaridriver opens one session at a time; a second `new --browser safari` is refused until the
+  first is killed. Use `new-tab` and `--tab` to run several windows inside that one session.
+- No headless mode and no browser flags after `--`. `--port`, `--extensions` and policies are not
+  supported yet.
+- Input (`click`, `fill`, `type`, `press`) goes over classic WebDriver: STP's BiDi does not accept
+  pointer input, and its key input passes through the OS input method (with a Korean input source,
+  `a` becomes `ㅁ`). Classic WebDriver has one current window per session, so tirno switches to the
+  target window under a session lock; concurrent commands are serialized.
+- A Safari window covered by another app becomes `hidden`. Timers and key input still work, but
+  pointer clicks report success without landing. Bring STP to the front, or use `click --synthetic`.
+- The Web Inspector protocol is not used: only programs with a private Apple entitlement may
+  attach to it.
+
+Sessions on all three engines open with `acceptInsecureCerts` (Chrome: `--ignore-certificate-errors`),
+so self-signed local certificates such as mkcert's do not stop a page.
+
+### Tabs on every engine
+
+`pages`, `select <id>`, `new-tab [url]` and `close-tab <id>` work on all three engines. Tab IDs are the
+first 8 characters of the engine's own identifier (Chrome target ID, BiDi context), stable while tabs
+open and close; any prefix of 4+ characters works. `new-tab` opens a **new window** by default,
+because background tabs in one window are `hidden` and steal focus from each other (concurrent
+input to tabs stalled; to windows it did not); `--same-window` opens a tab instead. Every command
+that takes a session also takes `--tab <id>`, which acts on that tab for this command only, without
+changing the selected tab, so several workers can share one session.
+
+## Why it's different
 
 | | |
 |---|---|
-| **세션이 여럿이고 서로 격리된다** | `user-data-dir` 이 따로라 쿠키·로그인이 섞이지 않는다. 한 번 로그인해두면 그 세션에 계속 붙는다 |
-| **소유권을 관찰로 판정한다** | pid 생존 ∧ 그 pid 가 그 포트를 청취 ∧ `--user-data-dir` 일치. 셋이 안 맞으면 **붙지도 죽이지도 않는다** — 남의 브라우저를 조종하거나 죽이는 사고를 구조적으로 막는다. **못 봤으면 못 봤다고 한다**(`unknown`) — linux 는 `/proc` 을 직접 읽어 `lsof` 없이도 본다 |
-| **셀렉터를 몰라도 조작한다** | `snapshot` 이 a11y 트리에 `@1 @2 …` 를 붙인다. `click @7` · `fill @39 "..."` |
-| **본 것을 적어둔다** | `snapshot` 이 URL × viewport 키로 a11y(role·name)·selector·bbox·화면 지문을 저장한다. 재방문 시 `cache load` 가 **지금 화면과 대보고(낡았으면 `STALE`), ref 를 되찾아(selector → a11y → bbox) 채워 준다** — 새 세션에서 `cache load` 뒤 바로 `click @7`. 못 찾은 것은 `UNRESOLVED` 로 이름을 댄다 |
-| **여러 대에 동시에** | `broadcast … --group <g>` — 세션들에 순차가 아니라 동시에 나간다 |
-| **이야기가 남는다** | `journal` — 명령마다 어떻게 끝났고 무엇이 변했는지 한 줄. `--as-recipe` 로 레시피 추출. `TIRNO_JSON=1` 이면 성공도 실패도 `{ok, cmd, data\|output, delta}` 봉투 하나 |
-| **바이너리에 든 것은 tirno 뿐** | 받은 파일 하나로 돈다 — Node·npm 설치가 필요 없다. `audit`(lighthouse)만 `tirno plugin install audit` 로 따로 붙이고, 그것은 PATH 의 Node 로 돈다 |
-| **MCP 서버가 내장** | `tirno mcp` — 툴이 `tirno schema` 에서 자동 생성되어 명령을 추가하면 툴이 생긴다. `readOnlyHint` 는 `effects` 에서, `destructiveHint` 는 `destructive` 에서. 앵커 우회가 필요 없다 |
-| **정책은 세션에 선언한다** | `new --allow bank.com`(CLI 사전검사 + 확장의 요청 차단, WebRTC 까지) · `--read-only`(관측만) · `--confirm destructive`(delete·pay·삭제·결제… 이름은 `--confirm` 없이 안 누름). 거부는 `code: policy_denied` |
-| **목적을 말하면 그것만 낸다** | `snapshot --interactive` · `forms` · `links` · `table` · `read` · `explain @7`(왜 안 눌리나 — 가림·보임·enabled·필드 상태·캐시 이력 한 화면) · `watch`(이벤트 NDJSON 스트림) |
-| **파일에 선언하고, 실행 전에 판정한다** | `plan checkout.json` 이 지금 페이지·캐시로 단계마다 될지(found · ambiguous · missing · unknown until N)를 말하고, `apply` 가 친다. `apply --group qa` 는 세션 × 단계 매트릭스 — `broadcast` 의 선언형 |
-| **절차를 기억한다** | `recipe begin login` … `recipe end` 가 이 세션에서 친 행동 명령을 적고, `recipe run login EMAIL=…` 이 그대로 다시 친다 — 두 번째 방문부터 판단 없이. `@N` 은 role+이름으로 바뀌어 적히고, `--var` 로 준 비밀은 `$VAR` 로만 남는다. 실패하면 그 단계에서 멈추고 무엇이 달랐는지 말한다 |
-| **접근성을 검증한다 — 의존 0** | `a11y` 가 10개 규칙(이름·라벨·alt·헤딩·대비·lang·title·tabindex·aria 참조·id 중복)을 a11y 트리와 페이지 안 계산으로 돌리고 위반마다 `@N` 을 붙인다. `--tab-order` 는 Tab 을 **실제로** 눌러 포커스 순서·갇힘·보이지 않는 포커스를 잡는다 — 정적 분석은 못 하는 것. `expect a11y clean` 이 게이트 |
-| **실패는 전부 exit 1 — 종류는 `code:`** | 거부된 kill, `broadcast` 의 부분 실패, `eval` 이 페이지에서 받은 예외까지 `$?` 는 1 하나. 종류는 stderr 마지막 줄 `code: session_not_owned` 처럼 붙고, `--json`/`TIRNO_JSON=1` 이면 `{ok:false, code, message, data}` 한 줄이다 — 재시도해도 되는 실패와 안 되는 실패를 문장 파싱 없이 가른다 |
+| **Many sessions, isolated** | Each has its own `user-data-dir`, so cookies and logins do not mix. Log in once and the session keeps it |
+| **Ownership is judged by observation** | The pid is alive, that pid listens on that port, and its `--user-data-dir` matches. If any of the three fails, tirno **neither attaches nor kills**, so it cannot drive or kill someone else's browser. **If it could not observe, it says so** (`unknown`). On Linux it reads `/proc` directly, no `lsof` needed |
+| **Acts without selectors** | `snapshot` numbers the a11y tree `@1 @2 …`. `click @7`, `fill @39 "..."` |
+| **Writes down what it saw** | `snapshot` stores a11y (role, name), selector, bbox and a screen fingerprint under a URL x viewport key. On a revisit `cache load` **compares against the current screen (`STALE` if it drifted) and resolves the refs again (selector, then a11y, then bbox)**: in a new session, `cache load` and then `click @7` straight away. What it cannot find it names as `UNRESOLVED` |
+| **Many sessions at once** | `broadcast … --group <g>` sends a command to every session in the group concurrently, not one after another |
+| **The story is kept** | `journal`: one line per command saying how it ended and what changed. `--as-recipe` extracts a recipe. With `TIRNO_JSON=1`, success and failure alike print one `{ok, cmd, data\|output, delta}` envelope |
+| **The binary holds only tirno** | One downloaded file runs it; no Node or npm install. Only `audit` (Lighthouse) is added separately with `tirno plugin install audit`, and that one runs on the Node in your PATH |
+| **Built-in MCP server** | `tirno mcp`. Tools are generated from `tirno schema`, so a new command becomes a new tool. `readOnlyHint` comes from `effects`, `destructiveHint` from `destructive`. No anchor workaround needed |
+| **Policies are declared per session** (Chrome) | `new --allow bank.com` (CLI pre-check plus a request-blocking extension, WebRTC included), `--read-only` (observe only), `--confirm destructive` (targets named delete, pay, remove and the like are not clicked without `--confirm`). Refusals carry `code: policy_denied` |
+| **Ask for a purpose, get only that** | `snapshot --interactive`, `forms`, `links`, `table`, `read`, `explain @7` (why won't it click: covered, visible, enabled, field state and cache history on one screen), `watch` (an NDJSON event stream) |
+| **Declare in a file, judge before running** | `plan checkout.json` says for each step whether it will work against the current page and cache (found, ambiguous, missing, unknown until N), and `apply` runs it. `apply --group qa` is a sessions x steps matrix, the declarative form of `broadcast` |
+| **Remembers procedures** | `recipe begin login` … `recipe end` records the action commands run in this session, and `recipe run login EMAIL=…` replays them, with no judgment needed from the second visit on. `@N` is recorded as role + name, and secrets given with `--var` are stored only as `$VAR`. On failure it stops at that step and says what differed |
+| **Checks accessibility, zero dependencies** | `a11y` runs 10 rules (name, label, alt, headings, contrast, lang, title, tabindex, aria references, duplicate ids) over the a11y tree and in-page computation, and tags each violation with `@N`. `--tab-order` **actually presses** Tab to catch focus order, traps and invisible focus, which static analysis cannot. `expect a11y clean` is the gate |
+| **Every failure is exit 1; the kind is in `code:`** | A refused kill, a partial `broadcast` failure, an exception `eval` got from the page: `$?` is 1 for all. The kind is on the last stderr line, like `code: session_not_owned`, and with `--json`/`TIRNO_JSON=1` it is one `{ok:false, code, message, data}` line, so retryable and non-retryable failures can be told apart without parsing sentences |
 
-## 스킬 — 에이전트에게 시키려면
+## Skills: handing tirno to an agent
 
-이 레포는 자기 스킬의 마켓플레이스이기도 하다.
+This repo is also the marketplace for its own skills.
 
 ```bash
 claude plugin marketplace add Rockheung/tirno
 claude plugin install tirno@tirno
 ```
 
-다섯이 들어온다 — `tirno`(명령 레퍼런스) · `tirno-runbook`(작업 절차) ·
-`tirno-mcp`(chrome-devtools-mcp 대응) · `tirno-sw-override`(배포 전 빌드를 진짜 origin 에 얹기) · `tirno-origin-relay`(서비스워커 없이 host-resolver 상주 + origin fallback 릴레이 — 지연 등록 SW·로그인 뒤 화면용).
+Five skills come in: `tirno` (command reference), `tirno-runbook` (working procedure),
+`tirno-mcp` (mapping from chrome-devtools-mcp), `tirno-sw-override` (overlay a pre-release build on
+the real origin) and `tirno-origin-relay` (a resident host-resolver plus origin-fallback relay
+without a service worker, for late-registering service workers and pages behind a login).
 
-갱신은 `tirno update`, 또는 `claude plugin marketplace update tirno && claude plugin update tirno`.
-마켓플레이스를 먼저 당기지 않으면 옛 매니페스트를 보고 "최신" 이라고 답한다.
+`tirno update` refreshes both the binary and the skill plugin (`--binary-only`, `--skills-only`).
+By hand: `claude plugin marketplace update tirno && claude plugin update tirno`. Without pulling the
+marketplace first, Claude Code reads the old manifest and answers "already latest".
 
-스킬 본문은 `.claude/skills/` 가 정본이고 `plugins/tirno/skills/` 는 **실물 복사본**이다.
-심링크로 두면 GitHub 설치에서 깨진다 — 플러그인 하위트리만 캐시로 가므로 레포 루트로
-올라가는 링크가 밖을 가리킨다. 사본이 낡지 않는 것은 링크여서가 아니라
-`test/plugin-skills.test.ts` 가 둘이 다르면 깨뜨리기 때문이다.
+The canonical skill text is in `.claude/skills/`; `plugins/tirno/skills/` holds **real copies**.
+Symlinks break in a GitHub install, because only the plugin subtree is cached and a link up to the
+repo root points outside it. The copies stay current not because they are links but because
+`test/plugin-skills.test.ts` fails when the two differ.
 
-## 어디부터 볼까
+## Where to start
 
-| 문서 | 무엇 |
+The documents below are written in Korean.
+
+| Document | What |
 |---|---|
-| [docs/ONBOARDING.md](docs/ONBOARDING.md) | **처음이라면 여기.** 설치부터 첫 세션까지, 자주 걸리는 자리와 그 메시지 |
-| [docs/COMMANDS.md](docs/COMMANDS.md) | 명령 reference · 소유권 · 앵커 · 데이터 위치 · 환경변수. 개수는 `tirno schema \| jq '.commands\|length'` |
-| [AGENTS.md](AGENTS.md) | 에이전트가 읽을 것 — 명령·경계·함정 |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | 개발 · 테스트 · CI |
-| [docs/research-sw-cdn-proxy.md](docs/research-sw-cdn-proxy.md) | 배포 전 빌드를 진짜 origin 위에 얹기 — 서비스워커 오버레이 설계 |
-| [docs/JOURNAL.md](docs/JOURNAL.md) · [docs/RESEARCH.md](docs/RESEARCH.md) | 작업 일지 · 비교 도구 리서치 |
+| [docs/ONBOARDING.md](docs/ONBOARDING.md) | **Start here if you are new.** From install to a first session, the usual snags and their messages |
+| [docs/COMMANDS.md](docs/COMMANDS.md) | Command reference, ownership, anchors, data locations, environment variables. Count with `tirno schema \| jq '.commands\|length'` |
+| [AGENTS.md](AGENTS.md) | For agents: commands, boundaries, pitfalls |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Development, tests, CI |
+| [docs/research-sw-cdn-proxy.md](docs/research-sw-cdn-proxy.md) | Overlaying a pre-release build on the real origin: the service-worker overlay design |
+| [docs/JOURNAL.md](docs/JOURNAL.md) · [docs/RESEARCH.md](docs/RESEARCH.md) | Work log · research on comparable tools |
 
-명령 표면의 **정본은 `tirno schema`** 다. commander 트리에서 실행 시점에 뽑으므로 문서보다
-늦지 않고, 명령마다 `effects` 와 `destructive` 가 붙어 있어 실행 전에 무엇이 지워지는지 알 수 있다.
+**The canonical command surface is `tirno schema`.** It is generated at run time from the commander
+tree, so it cannot lag behind the docs, and each command carries `effects` and `destructive`, so you
+know what gets removed before you run it.
 
 ```bash
 tirno schema | jq '.commands[] | select(.destructive) | .name'
 ```
 
-## 핵심 개념
+## Core concepts
 
-| 개념 | 설명 |
+| Concept | Description |
 |---|---|
-| **Multi-session** | `tirno new <name>` 으로 독립 Chrome. tmux 스타일 |
-| **Stateless CLI** | 명령마다 connect/disconnect. daemon 없음 — `~/.tirno/sessions/<name>.json` 에서 메타 복원 |
-| **a11y `@ref`** | `snapshot` 이 붙인 번호. **세션마다·페이지마다 다시 찍는다** |
-| **Visual cache** | URL **과 viewport** 둘 다가 키다. bbox 는 viewport 종속이라 분리가 필수 |
-| **다채널 fallback** | `cache load` 가 `dom.selector → a11y → bbox` 로, `replay`·`trail replay` 가 거기에 `기록 좌표` 를 더해 대상을 다시 찾는다 |
-| **Emulation 영속** | device/network/cpu/dpr 을 한 번 적용하면 다음 명령에도 유지된다 |
-| **앵커** | 브라우저 MCP 가 붙을 대상을 포트가 아니라 디렉터리로 고정 |
+| **Multi-session** | `tirno new <name>` starts an independent browser. tmux style |
+| **Stateless CLI** | Connect and disconnect on every command. No daemon; metadata is restored from `~/.tirno/sessions/<name>.json` (`$TIRNO_DIR` moves `~/.tirno`). A Firefox session keeps one small helper process that holds the Marionette socket |
+| **a11y `@ref`** | Numbers assigned by `snapshot`. **Re-taken per session and per page** |
+| **Visual cache** | Keyed by URL **and** viewport. The bbox depends on the viewport, so the split is required |
+| **Multi-channel fallback** | `cache load` finds targets again via `dom.selector → a11y → bbox`; `replay` and `trail replay` add `recorded coordinates` on top |
+| **Persistent emulation** | device/network/cpu/dpr, once applied, stay in effect for later commands |
+| **Anchor** | Pins what a browser MCP attaches to by directory rather than by port |
 
-기본 viewport 는 **1920x1080** 으로 고정된다 — 스크린샷 재현성과 캐시의 viewport 키
-정합성 때문이다. 바꾸려면 `tirno emulate --viewport <wxh>`.
+The default viewport is fixed at **1920x1080**, for screenshot reproducibility and consistent
+viewport keys in the cache. Change it with `tirno emulate --viewport <wxh>`.
 
-이름은 요정어로 *지켜보는 자* (`tir-` — 보다·지키다). 개명 내력은
+The name is Elvish for *one who watches* (`tir-`: to watch, to guard). The renaming history is in
 [docs/JOURNAL.md](docs/JOURNAL.md).
 
-## 아직 구현이 아닌 것 (drift)
+## Not implemented yet (drift)
 
-목표는 여전하지만 지금 코드는 여기까지다.
+The goals stand, but this is where the code is today.
 
-| 하고 싶은 것 | 지금 | 근거 |
+| Want | Today | Evidence |
 |---|---|---|
-| 캐시에 **selector** 를 더 자주 담기 | `snapshot` 은 `id`·`data-testid`·`aria-label`·`name` 이 있을 때만 `dom.selector` 를 적는다(안정적인 것만). 그 외 요소는 `a11y`(role·name)와 `bbox` 로 되찾는다 — HN 971개 중 dom 32 · a11y 770 · bbox 128 · 미해결 41(5px 스페이서 행) 실측. 짧은 CSS 경로 같은 덜 안정적인 selector 를 담을지는 미정 | `cache load` 요약 줄 |
+| Store a **selector** in the cache more often | `snapshot` writes `dom.selector` only when there is an `id`, `data-testid`, `aria-label` or `name` (stable ones only). Other elements are found again by `a11y` (role, name) and `bbox`. Measured on Hacker News: of 971 elements, dom 32 · a11y 770 · bbox 128 · unresolved 41 (5px spacer rows). Whether to store less stable selectors such as short CSS paths is undecided | The `cache load` summary line |
+| Full command set on Firefox and Safari | Only the 16 commands listed under [Browser engines](#browser-engines). The rest, plus `--port`, `--extensions`, policies and `snapshot` options, fail with `capability_unsupported` | `src/core/chrome-connector.ts`, `src/commands/session.ts` |
 
-캐시 경로는 `기록 좌표` 를 뺀 세 채널로 되찾는다. 남은 차이는 selector 를 적는 범위(위 표)다.
+The cache path resolves with three channels, leaving out `recorded coordinates`. The remaining gap is
+how often a selector is written (first row above).
 
-## 장애·불편은 이슈로
+## Report problems as issues
 
-**막히거나 이상하면 바로 이슈를 올려라.** 자잘한 불편, 헷갈린 출력, "이건 왜 이렇게 동작하지"
-전부 환영이다 — 대부분의 개선이 그 자리에서 나온다.
+**If you get stuck or something looks off, open an issue right away.** Small annoyances,
+confusing output, "why does it behave like this": all welcome. Most improvements come from exactly
+there.
 
-포맷은 강제가 아니지만, 다음 네 토막이면 재현과 판정이 빠르다:
+The format is not enforced, but these four parts make reproduction and triage fast:
 
 ```markdown
-## 현상
-무엇이 어떻게 어긋났나. 한두 줄.
+## What happened
+What went wrong, and how. One or two lines.
 
-## 재현
+## Reproduce
 $ tirno ...
-<실제 출력>
-버전도 적는다 — `tirno --version` (예: 0.2.4).
+<actual output>
+Include the version: `tirno --version` (e.g. 0.13.0).
 
-## 원인 (짐작 가면)
-어느 코드/동작이 원인 같은지. 모르면 비워도 된다.
+## Cause (if you can guess)
+Which code or behavior looks responsible. Leave it empty if unsure.
 
-## 제안 (있으면)
-이렇게 되면 좋겠다. 없으면 "기록만 남긴다" 라고 적어도 된다.
+## Suggestion (if any)
+What you would like instead. "Just recording it" is fine too.
 ```
 
-**추측과 실측을 나눠 적어라.** "~로 확인했다" 와 "~로 보인다" 는 다르다 — 재현 로그가
-붙은 이슈가 가장 빨리 닫힌다.
+**Keep guesses and measurements apart.** "Confirmed by …" and "looks like …" are different; issues
+with a reproduction log get closed fastest.
 
-## 라이선스
+## License
 
 ISC
