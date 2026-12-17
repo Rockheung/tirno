@@ -30,6 +30,7 @@ const PREFS = [
   'user_pref("browser.shell.checkDefaultBrowser", false);',
   'user_pref("browser.aboutwelcome.enabled", false);',
   'user_pref("datareporting.policy.dataSubmissionEnabled", false);',
+  'user_pref("toolkit.startup.max_resumed_crashes", -1);',
 ];
 const WAIT_MS = 30000;
 
