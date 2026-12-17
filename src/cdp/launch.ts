@@ -103,12 +103,11 @@ export interface SpawnedChrome {
 const STDERR_KEEP = 64 * 1024;
 
 /**
- * 띄운다. stdio 는 파이프로 받되 곧 unref 한다 — Chrome 이 CLI 를 넘겨 살아야 하고,
- * 파이프가 이벤트 루프를 붙들면 명령이 끝나지 않는다(그것을 죽이면 Chrome 도 같이 죽는다).
- * 읽는 쪽을 destroy 하지 않고 unref 만 하는 이유: 닫힌 파이프에 쓰는 Chrome 은 EPIPE 를 받는다.
+ * 호출자가 CLI의 프로세스 그룹 전체에 SIGTERM을 보내도 Chrome이 살아 있도록 분리한다.
+ * 기동 오류를 수집할 파이프와 프로세스 핸들은 releaseChrome에서 unref한다.
  */
 export function spawnChrome(executablePath: string, args: string[]): SpawnedChrome {
-  const child = spawn(executablePath, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: false });
+  const child = spawn(executablePath, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   if (!child.pid) throw new Error(`Failed to launch the browser process: spawn returned no pid for ${executablePath}`);
   let stderr = '';
   let exit: number | null = null;
